@@ -415,6 +415,32 @@ function MapController({ center, zoom }: { center: [number, number]; zoom: numbe
   return null;
 }
 
+// Zooms to a coordinate point whenever location changes
+function FlyToPoint({ location }: { location?: { latitude: number; longitude: number } | null }) {
+  const map = useMap();
+  useEffect(() => {
+    if (!location || typeof location.latitude !== 'number' || typeof location.longitude !== 'number' || isNaN(location.latitude) || isNaN(location.longitude)) return;
+    map.flyTo([location.latitude, location.longitude], 8, { animate: true, duration: 1.5 });
+  }, [location, map]);
+  return null;
+}
+
+// Zooms to an article's coordinates or country when selected in sidebar
+function FlyToArticle({ article }: { article: any }) {
+  const map = useMap();
+  useEffect(() => {
+    if (!article) return;
+    const lat = Number(article.latitude);
+    const lng = Number(article.longitude);
+    if (!isNaN(lat) && !isNaN(lng) && lat !== 0 && lng !== 0) {
+      map.flyTo([lat, lng], 8, { animate: true, duration: 1.5 });
+    } else if (article.country && COUNTRY_BOUNDS[article.country]) {
+      map.flyToBounds(COUNTRY_BOUNDS[article.country], { padding: [40, 40], maxZoom: 8, duration: 1.2 });
+    }
+  }, [article, map]);
+  return null;
+}
+
 // Zooms to a country's bounding box whenever countryFilter changes
 function FlyToCountry({ country }: { country: string | undefined }) {
   const map = useMap();
@@ -723,7 +749,14 @@ function HeatmapLayer({ points, visible }: { points: HeatPoint[]; visible: boole
 }
 
 // ─── MAIN COMPONENT ────────────────────────────────────────────────────────────
-interface LiveTabProps { region: string; onExplore?: (title: string) => void; onVerify?: (articleId: number) => void; initialCountryFilter?: string; onCountryFilterUsed?: () => void; }
+interface LiveTabProps {
+  region: string;
+  focusedLocation?: { latitude: number; longitude: number; title?: string; severity?: string } | null;
+  onExplore?: (title: string) => void;
+  onVerify?: (articleId: number) => void;
+  initialCountryFilter?: string;
+  onCountryFilterUsed?: () => void;
+}
 
 // THREATCON metadata
 const THREATCON_META = [
@@ -744,7 +777,7 @@ const TIME_WINDOWS = [
   { label: '1M',  hours: 720 },
 ];
 
-export default function LiveTab({ region, onExplore, onVerify, initialCountryFilter, onCountryFilterUsed }: LiveTabProps) {
+export default function LiveTab({ region, focusedLocation, onExplore, onVerify, initialCountryFilter, onCountryFilterUsed }: LiveTabProps) {
   // ── State ──────────────────────────────────────────────────────────────────
   const [selectedTopics, setSelectedTopics] = useState<string[]>([]);
   const [selectedFacilityTypes, setSelectedFacilityTypes] = useState<string[]>([]);
@@ -1518,7 +1551,42 @@ export default function LiveTab({ region, onExplore, onVerify, initialCountryFil
             <FlyToCountry country={countryFilter}/>
             <FlyToCountry country={searchFlyTo}/>
             <FlyToRegion region={region}/>
+            <FlyToPoint location={focusedLocation}/>
+            <FlyToArticle article={selectedArticle}/>
             <HeatmapLayer points={heatmapPoints} visible={showHeatmap}/>
+
+            {/* ── TARGET LOCATION FOCUS MARKER (FROM NOTIFICATIONS) ── */}
+            {focusedLocation && typeof focusedLocation.latitude === 'number' && typeof focusedLocation.longitude === 'number' && (
+              <Marker
+                position={[focusedLocation.latitude, focusedLocation.longitude]}
+                icon={L.divIcon({
+                  html: `
+                    <div style="position:relative;width:44px;height:44px;margin-left:-22px;margin-top:-22px;">
+                      <div style="position:absolute;inset:0;border-radius:50%;border:2px solid #ef4444;animation:ping 1.2s cubic-bezier(0,0,0.2,1) infinite;"></div>
+                      <div style="position:absolute;inset:6px;border-radius:50%;border:1.5px dashed #38bdf8;animation:spin 6s linear infinite;"></div>
+                      <div style="position:absolute;inset:14px;border-radius:50%;background:#ef4444;border:2px solid #ffffff;box-shadow:0 0 16px #ef4444, 0 0 8px #ef4444;"></div>
+                    </div>
+                  `,
+                  className: '',
+                  iconSize: [44, 44],
+                  iconAnchor: [22, 22],
+                })}
+              >
+                <Popup maxWidth={320} className="intel-popup">
+                  <div style={{ padding: '8px', fontFamily: "'JetBrains Mono', monospace" }}>
+                    <div style={{ color: '#ef4444', fontWeight: 800, fontSize: '10px', letterSpacing: '0.05em', marginBottom: '4px', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                      <span>🎯 TARGET ALERT COORDINATES</span>
+                    </div>
+                    <div style={{ color: '#ffffff', fontSize: '12px', fontWeight: 700, lineHeight: 1.3, marginBottom: '6px' }}>
+                      {focusedLocation.title || 'Notification Security Alert'}
+                    </div>
+                    <div style={{ display: 'inline-block', background: 'rgba(15,23,42,0.9)', border: '1px solid rgba(56,189,248,0.4)', borderRadius: '4px', padding: '2px 6px', color: '#38bdf8', fontSize: '10px' }}>
+                      LAT: {focusedLocation.latitude.toFixed(4)}° | LNG: {focusedLocation.longitude.toFixed(4)}°
+                    </div>
+                  </div>
+                </Popup>
+              </Marker>
+            )}
 
             {/* ── FACILITY MARKERS ── */}
             {showFacilities && (

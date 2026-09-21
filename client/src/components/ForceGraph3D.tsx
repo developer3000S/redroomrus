@@ -315,7 +315,12 @@ export default function ForceGraph3D({
       const isFirstBuild = !renderer;
 
       if (isFirstBuild) {
-        renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, preserveDrawingBuffer: true });
+        try {
+          renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, preserveDrawingBuffer: true });
+        } catch (e) {
+          console.warn("ForceGraph3D: WebGL context creation failed:", e);
+          return;
+        }
         renderer.setSize(W, H);
         renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
         renderer.setClearColor(isLight ? 0xf0f4f8 : 0x04080e, 1);

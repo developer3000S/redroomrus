@@ -30,7 +30,7 @@ import {
   getArticles, getArticleById, insertArticle, getArticleStats, getTrendingTopics,
   getArticleFacilityLinks, insertArticleFacilityLink,
   createCrawlJob, updateCrawlJob, getRecentCrawlJobs,
-  getNotifications, createNotification, markNotificationRead,
+  getNotifications, createNotification, markNotificationRead, markAllNotificationsRead, clearNotifications,
   getDb, serializeArticle,
 } from "./db";
 import { crawlAgencyRSS, scheduleCrawl, runCrawlJob, createJobAndRun, cancelJob, getActiveJobIds, cleanupStuckJobs, cleanupTimedOutJobs } from "./crawler";
@@ -1856,6 +1856,12 @@ Return JSON with fields:
       .input(z.object({ id: z.number() }))
       .mutation(({ input }) => markNotificationRead(input.id)),
 
+    markAllRead: analystProcedure
+      .mutation(() => markAllNotificationsRead()),
+
+    clearAll: adminProcedure
+      .mutation(() => clearNotifications()),
+
     create: adminProcedure
       .input(z.object({
         type: z.enum(['breaking', 'facility_attack', 'critical_event', 'trending', 'system']),
@@ -1863,6 +1869,8 @@ Return JSON with fields:
         message: z.string().optional(),
         severity: z.enum(['info', 'warning', 'critical']).optional(),
         region: z.string().optional(),
+        latitude: z.number().optional(),
+        longitude: z.number().optional(),
       }))
       .mutation(({ input }) => createNotification(input)),
   }),
@@ -2727,6 +2735,474 @@ Return JSON with fields:
         }
         return { ok: true, refreshed, total: rows.length };
       }),
+
+    // Automated regional SITREP (situational summary in Russian) from SQLite data
+    generateRegionalSummary: publicProcedure
+      .input(z.object({
+        region: z.string().optional(),
+        country: z.string().optional(),
+        latMin: z.number().optional(),
+        latMax: z.number().optional(),
+        lngMin: z.number().optional(),
+        lngMax: z.number().optional(),
+        hours: z.number().default(168),
+      }))
+      .mutation(async ({ input }) => {
+        const db = await getDb();
+        const since = new Date(Date.now() - input.hours * 60 * 60 * 1000);
+
+        let fetchedArticles: any[] = [];
+        let fetchedFacilities: any[] = [];
+        let fetchedNotifications: any[] = [];
+
+        if (db) {
+          try {
+            const articleConds: any[] = [gte(articles.publishedAt, since)];
+            if (input.region && input.region !== "Global") {
+              articleConds.push(eq(articles.region, input.region));
+            }
+            if (input.country) {
+              articleConds.push(eq(articles.country, input.country));
+            }
+
+            fetchedArticles = await db.select({
+              id: articles.id,
+              title: articles.title,
+              summary: articles.summary,
+              content: articles.content,
+              country: articles.country,
+              region: articles.region,
+              importance: articles.importance,
+              isBreaking: articles.isBreaking,
+              sentiment: articles.sentiment,
+              publishedAt: articles.publishedAt,
+            }).from(articles)
+              .where(and(...articleConds))
+              .orderBy(desc(articles.publishedAt))
+              .limit(25);
+
+            const facConds: any[] = [];
+            if (input.region && input.region !== "Global") {
+              facConds.push(eq(facilities.region, input.region));
+            }
+            if (input.country) {
+              facConds.push(eq(facilities.country, input.country));
+            }
+            fetchedFacilities = await db.select({
+              name: facilities.name,
+              type: facilities.type,
+              country: facilities.country,
+              threatLevel: facilities.threatLevel,
+              description: facilities.description,
+              latitude: facilities.latitude,
+              longitude: facilities.longitude,
+            }).from(facilities)
+              .where(facConds.length > 0 ? and(...facConds) : undefined)
+              .limit(15);
+
+            const notifConds: any[] = [];
+            if (input.region && input.region !== "Global") {
+              notifConds.push(eq(notifications.region, input.region));
+            }
+            fetchedNotifications = await db.select({
+              title: notifications.title,
+              message: notifications.message,
+              severity: notifications.severity,
+              createdAt: notifications.createdAt,
+            }).from(notifications)
+              .where(notifConds.length > 0 ? and(...notifConds) : undefined)
+              .orderBy(desc(notifications.createdAt))
+              .limit(15);
+          } catch (e) {
+            console.error("[generateRegionalSummary] DB query error:", e);
+          }
+        }
+
+        const areaLabel = input.country || input.region || "Глобальный регион";
+
+        const articlesContext = fetchedArticles.map(a => `- [Статья] "${a.title}" (Регион: ${a.region || "—"}, Страна: ${a.country || "—"}, Важность: ${a.importance}/10, Срочно: ${a.isBreaking ? "ДА" : "НЕТ"}). Описание: ${a.summary || a.content?.slice(0, 150) || "—"}`).join("\n");
+        const facilitiesContext = fetchedFacilities.map(f => `- [Объект] ${f.name} (Тип: ${f.type}, Страна: ${f.country}, Уровень угрозы: ${f.threatLevel})`).join("\n");
+        const notifsContext = fetchedNotifications.map(n => `- [Алерт] ${n.title}: ${n.message || "—"} (Приоритет: ${n.severity})`).join("\n");
+
+        const prompt = `Ты — ведущий эксперт-аналитик системы геополитической и военной разведки (OSINT/C4ISR).
+Составь исчерпывающую, структурированную и профессиональную оперативно-аналитическую сводку по ситуации в зоне/регионе: "${areaLabel}" на русском языке на основе следующих накопленных данных из базы данных SQLite:
+
+ДАННЫЕ ИЗ БАЗЫ ДАННЫХ:
+--- НОВОСТИ И РАЗВЕДДАННЫЕ (${fetchedArticles.length} записей) ---
+${articlesContext || "Нет недавних записей за этот период."}
+
+--- СТРАТЕГИЧЕСКИЕ ОБЪЕКТЫ И ИНФРАСТРУКТУРА (${fetchedFacilities.length} объектов) ---
+${facilitiesContext || "Объекты не зарегистрированы."}
+
+--- АЛЕРТЫ И УВЕДОМЛЕНИЯ О СИТУАЦИИ (${fetchedNotifications.length} алертов) ---
+${notifsContext || "Активных предупреждений нет."}
+
+ИНСТРУКЦИЯ ПО ФОРМАТИРОВАНИЮ:
+Верни ТОЛЬКО валидный JSON со следующей структурой:
+{
+  "regionName": "Название региона или страны",
+  "reportTitle": "Заголовок оперативной сводки",
+  "timeframe": "Анализируемый период (напр., За последние 7 дней)",
+  "threatScore": число от 0 до 100,
+  "threatLevelLabel": "КРИТИЧЕСКИЙ" | "ВЫСОКИЙ" | "УМЕРЕННЫЙ" | "НИЗКИЙ",
+  "executiveSummary": "Краткое аналитическое резюме ситуации (3-5 содержательных предложений)",
+  "keyEvents": [
+    {
+      "title": "Краткое название события",
+      "category": "Категория",
+      "impact": "Анализ воздействия на региональную стабильность",
+      "severity": "critical" | "high" | "medium" | "low"
+    }
+  ],
+  "facilitiesStatusSummary": "Оценка состояния инфраструктуры и объектов",
+  "strategicForecast": "Прогноз развития обстановки на ближайшие 24-72 часа",
+  "actionableRecommendations": [
+    "Рекомендация 1",
+    "Рекомендация 2",
+    "Рекомендация 3"
+  ]
+}`;
+
+        let aiResult: any = null;
+        try {
+          const llmRes = await invokeLLM({
+            messages: [{ role: "user", content: prompt }],
+            response_format: { type: "json_object" },
+          });
+
+          const content = llmRes?.choices?.[0]?.message?.content;
+          if (content) {
+            aiResult = JSON.parse(content);
+          }
+        } catch (err) {
+          console.warn("[generateRegionalSummary] LLM response error fallbacking:", err);
+        }
+
+        if (aiResult && aiResult.executiveSummary) {
+          return {
+            reportId: `SITREP-${Date.now().toString(36).toUpperCase()}`,
+            generatedAt: new Date().toISOString(),
+            dataPointsAnalyzed: {
+              articlesCount: fetchedArticles.length,
+              facilitiesCount: fetchedFacilities.length,
+              alertsCount: fetchedNotifications.length,
+            },
+            ...aiResult
+          };
+        }
+
+        const breakingCount = fetchedArticles.filter(a => a.isBreaking).length;
+        const criticalFacs = fetchedFacilities.filter(f => f.threatLevel === "critical" || f.threatLevel === "high").length;
+        const criticalAlerts = fetchedNotifications.filter(n => n.severity === "critical").length;
+
+        const calculatedScore = Math.min(98, Math.max(15, (breakingCount * 18) + (criticalFacs * 12) + (criticalAlerts * 15) + (fetchedArticles.length * 2) + 20));
+        const levelLabel = calculatedScore >= 75 ? "КРИТИЧЕСКИЙ" : calculatedScore >= 50 ? "ВЫСОКИЙ" : calculatedScore >= 30 ? "УМЕРЕННЫЙ" : "НИЗКИЙ";
+
+        const topEvents = fetchedArticles.slice(0, 5).map(a => ({
+          title: a.title,
+          category: a.region || "Геополитика",
+          impact: a.summary || a.content?.slice(0, 100) || "Зафиксирована активность в заданной локации.",
+          severity: (a.importance >= 8 || a.isBreaking ? "critical" : a.importance >= 6 ? "high" : "medium") as any
+        }));
+
+        return {
+          reportId: `SITREP-SQL-${Date.now().toString(36).toUpperCase()}`,
+          generatedAt: new Date().toISOString(),
+          regionName: areaLabel,
+          reportTitle: `Оперативная сводка по региону: ${areaLabel}`,
+          timeframe: "На основе актуальных данных SQLite за 7 дней",
+          dataPointsAnalyzed: {
+            articlesCount: fetchedArticles.length,
+            facilitiesCount: fetchedFacilities.length,
+            alertsCount: fetchedNotifications.length,
+          },
+          threatScore: calculatedScore,
+          threatLevelLabel: levelLabel,
+          executiveSummary: `По данным системного мониторинга SQLite в регионе ${areaLabel} зарегистрировано ${fetchedArticles.length} сводок, из которых ${breakingCount} имеют оперативный приоритет. Под наблюдением находится ${fetchedFacilities.length} стратегических объектов (${criticalFacs} высокой категории риска). Общий уровень напряженности оценивается как ${levelLabel.toLowerCase()}.`,
+          keyEvents: topEvents.length > 0 ? topEvents : [
+            {
+              title: "Системный мониторинг сектора",
+              category: "Безопасность",
+              impact: "Показатели активности соответствуют стандартным нормативам наблюдения.",
+              severity: "medium"
+            }
+          ],
+          facilitiesStatusSummary: fetchedFacilities.length > 0
+            ? `Под контролем находится ${fetchedFacilities.length} объектов. Повышенное внимание уделяется секторам ${fetchedFacilities.slice(0, 3).map(f => f.name).join(", ")}.`
+            : "Объекты критической инфраструктуры не требуют немедленного вмешательства.",
+          strategicForecast: `В ближайшие 24-72 часа критических эскалаций не прогнозируется. Рекомендуется продолжать автоматический сбор разведданных по региону ${areaLabel}.`,
+          actionableRecommendations: [
+            `Запустить глубокое сканирование RSS и Новостных агентств региона ${areaLabel}.`,
+            "Проверить корреляцию аномалий с объектами военной инфраструктуры.",
+            "Обновить статусы алертов в панели C4ISR."
+          ]
+        };
+      }),
+
+    // Aggregated threat statistics from SQLite for interactive Recharts panel with timeline filtering
+    threatSummaryStats: publicProcedure
+      .input(z.object({
+        region: z.string().optional(),
+        hours: z.number().default(168), // default 7 days (168 hours)
+      }))
+      .query(async ({ input }) => {
+        const db = await getDb();
+        const since = new Date(Date.now() - input.hours * 60 * 60 * 1000);
+
+        if (!db) {
+          return {
+            totalArticles: 0,
+            totalFacilities: 0,
+            totalAlerts: 0,
+            totalCritical: 0,
+            avgThreatIndex: 0,
+            byType: [],
+            byRegion: [],
+            bySeverity: [],
+            timelineSeries: [],
+            hours: input.hours,
+          };
+        }
+
+        const regionFilter = input.region && input.region !== "Global" ? eq(articles.region, input.region) : undefined;
+        const facRegionFilter = input.region && input.region !== "Global" ? eq(facilities.region, input.region) : undefined;
+
+        const [artRows, facilityRows, notifRows] = await Promise.all([
+          db.select({
+            id: articles.id,
+            title: articles.title,
+            region: articles.region,
+            country: articles.country,
+            topics: articles.topics,
+            importance: articles.importance,
+            isBreaking: articles.isBreaking,
+            sentiment: articles.sentiment,
+            publishedAt: articles.publishedAt,
+          })
+            .from(articles)
+            .where(and(gte(articles.publishedAt, since), regionFilter))
+            .orderBy(desc(articles.publishedAt))
+            .limit(1000),
+
+          db.select({
+            id: facilities.id,
+            name: facilities.name,
+            type: facilities.type,
+            region: facilities.region,
+            country: facilities.country,
+            threatLevel: facilities.threatLevel,
+          })
+            .from(facilities)
+            .where(facRegionFilter)
+            .limit(500),
+
+          db.select({
+            id: notifications.id,
+            title: notifications.title,
+            region: notifications.region,
+            severity: notifications.severity,
+            createdAt: notifications.createdAt,
+          })
+            .from(notifications)
+            .where(gte(notifications.createdAt, since))
+            .limit(500),
+        ]);
+
+        // 1. Group by Threat Category / Type
+        const topicCounts: Record<string, { count: number; breaking: number; critical: number; importanceSum: number }> = {};
+        for (const art of artRows) {
+          const topicArr = (art.topics as string[] | null) ?? [];
+          const mainTopics = topicArr.length > 0 ? topicArr : ["GENERAL"];
+          for (const t of mainTopics) {
+            if (!topicCounts[t]) {
+              topicCounts[t] = { count: 0, breaking: 0, critical: 0, importanceSum: 0 };
+            }
+            topicCounts[t].count++;
+            if (art.isBreaking) topicCounts[t].breaking++;
+            if ((art.importance ?? 5) >= 8) topicCounts[t].critical++;
+            topicCounts[t].importanceSum += art.importance ?? 5;
+          }
+        }
+
+        for (const fac of facilityRows) {
+          const typeKey = fac.type ? `FACILITY: ${fac.type.toUpperCase()}` : "INFRASTRUCTURE";
+          if (!topicCounts[typeKey]) {
+            topicCounts[typeKey] = { count: 0, breaking: 0, critical: 0, importanceSum: 0 };
+          }
+          topicCounts[typeKey].count++;
+          if (fac.threatLevel === "critical") topicCounts[typeKey].critical++;
+          topicCounts[typeKey].importanceSum += fac.threatLevel === "critical" ? 9 : fac.threatLevel === "high" ? 7 : 5;
+        }
+
+        const CATEGORY_MAP_RU: Record<string, string> = {
+          "MILITARY": "Военная активность",
+          "CYBER": "Кибербезопасность",
+          "MARITIME": "Морская безопасность",
+          "GEOPOLITICS": "Геополитика",
+          "TERRORISM": "Борьба с терроризмом",
+          "ENERGY": "Энергетика",
+          "INTELLIGENCE": "Разведка и SIGINT",
+          "DIPLOMACY": "Дипломатия",
+          "GENERAL": "Общая обстановка",
+          "CRIME": "Организованная преступность",
+          "INFRASTRUCTURE": "Инфраструктура",
+          "FACILITY: AIRPORT": "Аэропорты",
+          "FACILITY: PORT": "Морские порты",
+          "FACILITY: MILITARY_BASE": "Военные базы",
+          "FACILITY: NUCLEAR_PLANT": "АЭС и Ядерные объекты",
+          "FACILITY: POWER_GRID": "Энергетическая сеть",
+          "FACILITY: COMMUNICATIONS": "Связь и телекоммуникации",
+          "FACILITY: GOVERNMENT": "Государственные объекты",
+        };
+
+        const REGION_MAP_RU: Record<string, string> = {
+          "Global": "Глобальный регион",
+          "MENA": "Ближний Восток (MENA)",
+          "Europe": "Европа",
+          "East Asia": "Восточная Азия",
+          "Asia-Pacific": "Азиатско-Тихоокеанский",
+          "North America": "Северная Америка",
+          "Sub-Saharan Africa": "Африка к югу от Сахары",
+          "Latin America": "Латинская Америка",
+          "Middle East": "Ближний Восток",
+        };
+
+        const byType = Object.entries(topicCounts).map(([cat, val]) => {
+          const avgImp = val.count > 0 ? Math.round((val.importanceSum / val.count) * 10) / 10 : 5;
+          const riskIndex = Math.min(100, Math.round(val.count * 3 + val.critical * 12 + val.breaking * 15 + avgImp * 3));
+          return {
+            category: CATEGORY_MAP_RU[cat] || cat,
+            rawCategory: cat,
+            count: val.count,
+            breakingCount: val.breaking,
+            criticalCount: val.critical,
+            avgImportance: avgImp,
+            riskIndex,
+          };
+        }).sort((a, b) => b.count - a.count);
+
+        // 2. Group by Region
+        const regionMap: Record<string, { total: number; critical: number; high: number; medium: number; low: number }> = {};
+        const knownRegions = ["MENA", "Europe", "East Asia", "Asia-Pacific", "North America", "Sub-Saharan Africa", "Latin America", "Global"];
+        for (const r of knownRegions) {
+          regionMap[r] = { total: 0, critical: 0, high: 0, medium: 0, low: 0 };
+        }
+
+        for (const art of artRows) {
+          const reg = art.region || "Global";
+          if (!regionMap[reg]) regionMap[reg] = { total: 0, critical: 0, high: 0, medium: 0, low: 0 };
+          regionMap[reg].total++;
+          const imp = art.importance ?? 5;
+          if (imp >= 8 || art.isBreaking) regionMap[reg].critical++;
+          else if (imp >= 6) regionMap[reg].high++;
+          else if (imp >= 4) regionMap[reg].medium++;
+          else regionMap[reg].low++;
+        }
+
+        const byRegion = Object.entries(regionMap)
+          .filter(([_, data]) => data.total > 0 || input.region === "Global" || !input.region)
+          .map(([reg, data]) => {
+            const threatScore = Math.min(100, Math.round(data.critical * 20 + data.high * 10 + data.medium * 4 + data.total * 2));
+            return {
+              region: REGION_MAP_RU[reg] || reg,
+              rawRegion: reg,
+              totalEvents: data.total,
+              criticalEvents: data.critical,
+              highEvents: data.high,
+              mediumEvents: data.medium,
+              lowEvents: data.low,
+              threatScore,
+            };
+          }).sort((a, b) => b.totalEvents - a.totalEvents);
+
+        // 3. Group by Severity
+        let critCount = 0;
+        let highCount = 0;
+        let medCount = 0;
+        let lowCount = 0;
+
+        for (const art of artRows) {
+          const imp = art.importance ?? 5;
+          if (imp >= 8 || art.isBreaking) critCount++;
+          else if (imp >= 6) highCount++;
+          else if (imp >= 4) medCount++;
+          else lowCount++;
+        }
+        for (const fac of facilityRows) {
+          if (fac.threatLevel === "critical") critCount++;
+          else if (fac.threatLevel === "high") highCount++;
+          else if (fac.threatLevel === "medium") medCount++;
+          else lowCount++;
+        }
+
+        const bySeverity = [
+          { severity: "CRITICAL", label: "Критический", count: critCount, color: "#ef4444" },
+          { severity: "HIGH", label: "Высокий", count: highCount, color: "#f59e0b" },
+          { severity: "MEDIUM", label: "Умеренный", count: medCount, color: "#22d3ee" },
+          { severity: "LOW", label: "Низкий", count: lowCount, color: "#22c55e" },
+        ];
+
+        // 4. Timeline time-series buckets (12 time intervals)
+        const bucketCount = 12;
+        const nowMs = Date.now();
+        const sinceMs = since.getTime();
+        const intervalMs = Math.max(1, (nowMs - sinceMs) / bucketCount);
+
+        const timelineBuckets = Array.from({ length: bucketCount }, (_, i) => {
+          const startTime = new Date(sinceMs + i * intervalMs);
+          const dateLabel = input.hours <= 24
+            ? startTime.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })
+            : `${startTime.getDate()}.${startTime.getMonth() + 1} ${startTime.getHours()}:00`;
+
+          return {
+            bucketIndex: i,
+            timestamp: startTime.getTime(),
+            dateLabel,
+            critical: 0,
+            high: 0,
+            medium: 0,
+            low: 0,
+            total: 0,
+          };
+        });
+
+        for (const art of artRows) {
+          if (!art.publishedAt) continue;
+          const artTime = new Date(art.publishedAt).getTime();
+          const idx = Math.min(bucketCount - 1, Math.max(0, Math.floor((artTime - sinceMs) / intervalMs)));
+          const b = timelineBuckets[idx];
+          if (b) {
+            b.total++;
+            const imp = art.importance ?? 5;
+            if (imp >= 8 || art.isBreaking) b.critical++;
+            else if (imp >= 6) b.high++;
+            else if (imp >= 4) b.medium++;
+            else b.low++;
+          }
+        }
+
+        const totalCritical = critCount;
+        const totalArticles = artRows.length;
+        const totalFacilities = facilityRows.length;
+        const totalAlerts = notifRows.length;
+        const avgThreatIndex = totalArticles > 0
+          ? Math.min(100, Math.round((critCount * 25 + highCount * 15 + medCount * 8) / Math.max(1, totalArticles) * 10))
+          : 35;
+
+        return {
+          totalArticles,
+          totalFacilities,
+          totalAlerts,
+          totalCritical,
+          avgThreatIndex,
+          byType,
+          byRegion,
+          bySeverity,
+          timelineSeries: timelineBuckets,
+          hours: input.hours,
+        };
+      }),
+
   }),
   // ─── Saved Investigations ────────────────────────────────────────────────────
   investigations: router({    list: publicProcedure

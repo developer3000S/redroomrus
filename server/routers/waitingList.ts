@@ -10,13 +10,7 @@
 import { router, publicProcedure } from "../_core/trpc";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import postgres from "postgres";
-
-let _pool: ReturnType<typeof postgres> | null = null;
-function getPool() {
-  if (!_pool) _pool = postgres(process.env.DATABASE_URL!);
-  return _pool;
-}
+import { getPool } from "../db";
 
 // Mirrors the ownerOnly middleware in cms.ts — validates x-sa-token header.
 const ownerOnly = publicProcedure.use(async ({ ctx, next }) => {

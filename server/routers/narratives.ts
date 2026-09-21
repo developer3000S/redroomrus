@@ -1,18 +1,10 @@
 import { publicProcedure, protectedProcedure, analystProcedure, adminProcedure, router } from "../_core/trpc";
-import { getDb } from "../db";
-import { narratives, narrativeInvestigations } from "../../drizzle/schema";
+import { getDb, getPool } from "../db";
+import { narratives, narrativeInvestigations, narrativeArticleLinks } from "../../drizzle/schema";
 import { eq, desc, and, like, or } from "drizzle-orm";
 import { z } from "zod";
-import postgres from "postgres";
 import { generateNarrativesForRegion, checkArticleAgainstNarratives, backfillNarrativeLinks } from "../narrativeEngine";
 import { invokeLLM } from "../_core/llm";
-
-// Raw pool for direct SQL (narrative_article_links table not in Drizzle schema yet)
-let _pool: ReturnType<typeof postgres> | null = null;
-function getPool() {
-  if (!_pool) _pool = postgres(process.env.DATABASE_URL!);
-  return _pool;
-}
 
 export const narrativesRouter = router({
   /** List narratives, optionally filtered by region / category / status */
@@ -180,16 +172,9 @@ export const narrativesRouter = router({
         for (const m of matches) {
           try {
             await pool.execute(
-              `INSERT INTO narrative_article_links
+              `INSERT OR REPLACE INTO narrative_article_links
                (narrativeId, articleId, relevanceScore, matchedKeywords, matchedEntities, supportType, llmReasoning, addedAt)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-               ON DUPLICATE KEY UPDATE
-                 relevanceScore = VALUES(relevanceScore),
-                 matchedKeywords = VALUES(matchedKeywords),
-                 matchedEntities = VALUES(matchedEntities),
-                 supportType = VALUES(supportType),
-                 llmReasoning = VALUES(llmReasoning),
-                 addedAt = VALUES(addedAt)`,
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
               [
                 m.narrativeId,
                 input.articleId,

@@ -3,14 +3,9 @@
  * Run with: npx tsx server/seed.ts
  */
 
-import { drizzle } from "drizzle-orm/postgres-js";
+import { getDb } from "./db";
 import { newsAgencies, facilities } from "../drizzle/schema";
 import { sql } from "drizzle-orm";
-
-async function getDb() {
-  if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL not set");
-  return drizzle(process.env.DATABASE_URL);
-}
 
 // ─── MENA News Agencies (100+) ─────────────────────────────────────────────
 const MENA_AGENCIES = [

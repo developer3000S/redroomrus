@@ -2,11 +2,9 @@
  * Comprehensive seed script for GEOINT Platform
  * Populates: 100+ MENA news agencies, 200+ global facilities
  */
-import { drizzle } from "drizzle-orm/postgres-js";
+import { getDb } from "./db";
 import { newsAgencies, facilities } from "../drizzle/schema";
 import { sql } from "drizzle-orm";
-
-const db = drizzle(process.env.DATABASE_URL!);
 
 // ─── MENA & Global News Agencies ──────────────────────────────────────────────
 const AGENCIES = [
@@ -268,11 +266,13 @@ const FACILITIES = [
 
 async function seed() {
   console.log("🌱 Starting comprehensive database seed...");
+  const db = await getDb();
+  if (!db) throw new Error("Database not connected");
 
   // Clear existing data
   console.log("🗑️  Clearing existing data...");
-  await db.execute(sql`DELETE FROM news_agencies WHERE 1=1`);
-  await db.execute(sql`DELETE FROM facilities WHERE 1=1`);
+  await db.delete(newsAgencies);
+  await db.delete(facilities);
 
   // Seed agencies
   console.log(`📰 Seeding ${AGENCIES.length} news agencies...`);

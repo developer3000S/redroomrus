@@ -332,10 +332,22 @@ function StatusBadge({ status, color }: { status: IntelEvent["status"]; color: s
   );
 }
 
+function checkWebGLSupport(): boolean {
+  if (typeof window === "undefined" || typeof document === "undefined") return false;
+  try {
+    const testCanvas = document.createElement("canvas");
+    const gl = testCanvas.getContext("webgl") || testCanvas.getContext("experimental-webgl");
+    return !!(gl && (gl as any) instanceof WebGLRenderingContext);
+  } catch {
+    return false;
+  }
+}
+
 // ─── Main component ───────────────────────────────────────────────────────────
 export default function GlobeRegionSelector({ onSelect }: Props) {
   const { theme, toggleTheme } = useTheme();
   const isLight = theme === 'light';
+  const [webGlSupported, setWebGlSupported] = useState<boolean>(() => checkWebGLSupport());
 
   // Default to dark mode on first visit to this page
   useEffect(() => {
@@ -442,17 +454,31 @@ export default function GlobeRegionSelector({ onSelect }: Props) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pageVisible, boot]);
 
-  // Three.js scene
+  // Three.js scene (WebGL)
   useEffect(() => {
-    if (boot < 1) return;
+    if (boot < 1 || !webGlSupported) return;
     const canvas = canvasRef.current; if (!canvas) return;
     const W = canvas.clientWidth || 460, H = canvas.clientHeight || 460;
 
-    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, failIfMajorPerformanceCaveat: false });
+    } catch (e) {
+      console.warn("GlobeRegionSelector: WebGL context creation failed, switching to 2D tactical engine:", e);
+      setWebGlSupported(false);
+      return;
+    }
     renderer.setSize(W, H);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setClearColor(0x000000, 0);
     rendererRef.current = renderer;
+
+    const onContextLost = (event: Event) => {
+      event.preventDefault();
+      console.warn("GlobeRegionSelector: WebGL context lost, switching to 2D tactical fallback.");
+      setWebGlSupported(false);
+    };
+    canvas.addEventListener("webglcontextlost", onContextLost);
 
     const scene = new THREE.Scene();
     const cam = new THREE.PerspectiveCamera(45, W / H, 0.1, 100);
@@ -522,16 +548,6 @@ export default function GlobeRegionSelector({ onSelect }: Props) {
       scene.add(new THREE.Line(geo, mat));
     });
 
-    // ── Intelligence overlays removed — replaced by HTML overlay layer ──────────
-
-    // Helper: interpolate position along great circle at progress [0,1]
-    function greatCirclePos(from: [number,number], to: [number,number], progress: number, r: number) {
-      const p = progress % 1;
-      const a = ll2v(from[0], from[1], r);
-      const b = ll2v(to[0], to[1], r);
-      return new THREE.Vector3().lerpVectors(a, b, p).normalize().multiplyScalar(r);
-    }
-
     let t = 0;
     function animate(now: number) {
       frameRef.current = requestAnimationFrame(animate);
@@ -551,8 +567,6 @@ export default function GlobeRegionSelector({ onSelect }: Props) {
         (pr.mesh.material as THREE.MeshBasicMaterial).opacity = 0.7 * (1 - (Math.sin(pr.phase) * 0.5 + 0.5) * 0.6);
       });
 
-      // Three.js intel overlays removed — see HTML overlay layer below
-
       satsRef.current.forEach(s => updateSatellite(s, t));
       renderer.render(scene, cam);
     }
@@ -570,9 +584,249 @@ export default function GlobeRegionSelector({ onSelect }: Props) {
     return () => {
       cancelAnimationFrame(frameRef.current);
       window.removeEventListener("resize", onResize);
-      renderer.dispose();
+      canvas.removeEventListener("webglcontextlost", onContextLost);
+      try {
+        renderer.dispose();
+      } catch {}
     };
-  }, [boot]);
+  }, [boot, webGlSupported]);
+
+  // ─── 2D Tactical Globe Fallback (when WebGL is disabled/unavailable) ─────────
+  useEffect(() => {
+    if (boot < 1 || webGlSupported) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    let frameId = 0;
+    let t = 0;
+    let lastTime = performance.now();
+
+    const render2D = (now: number) => {
+      frameId = requestAnimationFrame(render2D);
+      const dt = Math.min((now - lastTime) / 1000, 0.05);
+      lastTime = now;
+      t += dt;
+
+      const W = canvas.clientWidth || 460;
+      const H = canvas.clientHeight || 460;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      if (canvas.width !== W * dpr || canvas.height !== H * dpr) {
+        canvas.width = W * dpr;
+        canvas.height = H * dpr;
+      }
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, W, H);
+
+      // Physics / rotation
+      if (autoRot.current) { velY.current += 0.004 * dt; }
+      velX.current *= 0.92; velY.current *= 0.92;
+      rotX.current += velX.current; rotY.current += velY.current;
+
+      const cx = W / 2;
+      const cy = H / 2;
+      const R = Math.min(W, H) * 0.40;
+
+      // Outer atmosphere halo
+      const haloGrad = ctx.createRadialGradient(cx, cy, R * 0.85, cx, cy, R * 1.15);
+      haloGrad.addColorStop(0, isLight ? "rgba(34,211,238,0.2)" : "rgba(34,211,238,0.18)");
+      haloGrad.addColorStop(0.7, isLight ? "rgba(34,211,238,0.06)" : "rgba(34,211,238,0.05)");
+      haloGrad.addColorStop(1, "transparent");
+      ctx.fillStyle = haloGrad;
+      ctx.beginPath();
+      ctx.arc(cx, cy, R * 1.15, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Deep space sphere body
+      const sphereGrad = ctx.createRadialGradient(cx - R * 0.35, cy - R * 0.35, R * 0.1, cx, cy, R);
+      if (isLight) {
+        sphereGrad.addColorStop(0, "#e2e8f0");
+        sphereGrad.addColorStop(0.6, "#cbd5e1");
+        sphereGrad.addColorStop(1, "#94a3b8");
+      } else {
+        sphereGrad.addColorStop(0, "#0c1527");
+        sphereGrad.addColorStop(0.6, "#060a14");
+        sphereGrad.addColorStop(1, "#020408");
+      }
+      ctx.fillStyle = sphereGrad;
+      ctx.beginPath();
+      ctx.arc(cx, cy, R, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Clip inside globe
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, R, 0, Math.PI * 2);
+      ctx.clip();
+
+      // Projection helper matching Three.js
+      const projectCoords = (lat: number, lon: number): { x: number; y: number; z: number } => {
+        const v = ll2v(lat, lon, 1);
+        v.applyEuler(new THREE.Euler(rotX.current, rotY.current, 0, "XYZ"));
+        return {
+          x: cx + v.x * R,
+          y: cy - v.y * R,
+          z: v.z,
+        };
+      };
+
+      // Spherical parallels (latitudes)
+      ctx.lineWidth = 1;
+      [-60, -40, -20, 0, 20, 40, 60].forEach((lat) => {
+        ctx.strokeStyle = lat === 0
+          ? (isLight ? "rgba(34,211,238,0.5)" : "rgba(34,211,238,0.4)")
+          : (isLight ? "rgba(148,163,184,0.25)" : "rgba(30,58,138,0.3)");
+        ctx.beginPath();
+        let started = false;
+        for (let lon = -180; lon <= 180; lon += 10) {
+          const pt = projectCoords(lat, lon);
+          if (pt.z > 0) {
+            if (!started) { ctx.moveTo(pt.x, pt.y); started = true; }
+            else { ctx.lineTo(pt.x, pt.y); }
+          } else {
+            started = false;
+          }
+        }
+        ctx.stroke();
+      });
+
+      // Spherical meridians (longitudes)
+      for (let lon = -180; lon < 180; lon += 30) {
+        ctx.strokeStyle = isLight ? "rgba(148,163,184,0.25)" : "rgba(30,58,138,0.25)";
+        ctx.beginPath();
+        let started = false;
+        for (let lat = -80; lat <= 80; lat += 8) {
+          const pt = projectCoords(lat, lon);
+          if (pt.z > 0) {
+            if (!started) { ctx.moveTo(pt.x, pt.y); started = true; }
+            else { ctx.lineTo(pt.x, pt.y); }
+          } else {
+            started = false;
+          }
+        }
+        ctx.stroke();
+      }
+
+      // Tactical landmass nodes
+      Object.entries(COORDS).forEach(([iso, [lat, lon]]) => {
+        const pt = projectCoords(lat, lon);
+        if (pt.z > 0) {
+          const regionId = COUNTRY_REGION_MAP[iso];
+          const reg = REGIONS.find((r) => r.id === regionId);
+          const isSelectedReg = sel === regionId || hov === regionId;
+          const dotCol = reg ? reg.color : "#22d3ee";
+
+          ctx.fillStyle = dotCol;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, isSelectedReg ? 3.5 : 1.8, 0, Math.PI * 2);
+          ctx.fill();
+
+          if (isSelectedReg) {
+            ctx.strokeStyle = dotCol;
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.arc(pt.x, pt.y, 4.5 + Math.sin(t * 3) * 1.5, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+        }
+      });
+
+      // Hotspots pulse rings
+      HOTSPOTS.forEach((h, idx) => {
+        const pt = projectCoords(h.lat, h.lon);
+        if (pt.z > 0.05) {
+          const reg = REGIONS.find((r) => r.id === h.region);
+          const col = reg ? reg.color : "#ef4444";
+          const pulsePhase = (t * 2 + idx * 0.7) % 2;
+          const radius = 2 + pulsePhase * 10 * h.intensity;
+          const alpha = Math.max(0, 0.8 - pulsePhase * 0.4);
+
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1.2;
+          ctx.globalAlpha = alpha;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, radius, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.fillStyle = col;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, 2.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.globalAlpha = 1;
+        }
+      });
+
+      // Tactical Data Links (Arcs)
+      const arcPairs: Array<[[number, number], [number, number], string]> = [
+        [[38, -97], [51, 10], "#22d3ee"],
+        [[38, -97], [35, 105], "#34d399"],
+        [[51, 10], [35, 38], "#ef4444"],
+        [[54, -2], [49, 32], "#f59e0b"],
+        [[24, 54], [35, 105], "#ec4899"],
+        [[35, 105], [37, 128], "#f97316"],
+        [[21, 78], [33, 53], "#a855f7"],
+        [[38, -97], [54, -2], "#10b981"],
+      ];
+      arcPairs.forEach(([from, to, col]) => {
+        const p1 = projectCoords(from[0], from[1]);
+        const p2 = projectCoords(to[0], to[1]);
+        if (p1.z > 0 || p2.z > 0) {
+          const midX = (p1.x + p2.x) / 2;
+          const midY = (p1.y + p2.y) / 2 - 25;
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1;
+          ctx.setLineDash([4, 4]);
+          ctx.lineDashOffset = -t * 15;
+          ctx.globalAlpha = 0.5;
+          ctx.beginPath();
+          ctx.moveTo(p1.x, p1.y);
+          ctx.quadraticCurveTo(midX, midY, p2.x, p2.y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.globalAlpha = 1;
+        }
+      });
+
+      // Radar sweep beam
+      const sweepAngle = t * 1.5;
+      const sweepGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, R);
+      sweepGrad.addColorStop(0, "rgba(34,211,238,0.25)");
+      sweepGrad.addColorStop(0.8, "rgba(34,211,238,0.05)");
+      sweepGrad.addColorStop(1, "transparent");
+      ctx.fillStyle = sweepGrad;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.arc(cx, cy, R, sweepAngle - 0.35, sweepAngle);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.restore(); // restore clip
+
+      // Globe rim highlight border
+      ctx.strokeStyle = isLight ? "rgba(34,211,238,0.6)" : "rgba(34,211,238,0.4)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(cx, cy, R, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Outer tactical rings
+      ctx.strokeStyle = isLight ? "rgba(100,116,139,0.3)" : "rgba(220,38,38,0.2)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(cx, cy, R * 1.08, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.restore();
+    };
+
+    frameId = requestAnimationFrame(render2D);
+
+    return () => {
+      cancelAnimationFrame(frameId);
+    };
+  }, [boot, webGlSupported, sel, hov, isLight]);
 
   // Pointer drag
   const onPointerDown = useCallback((e: React.PointerEvent) => {
@@ -648,6 +902,9 @@ export default function GlobeRegionSelector({ onSelect }: Props) {
           <span className={`font-mono text-[9px] tracking-widest ${isLight ? "text-red-700/60" : "text-red-400/50"}`}>SYS:ONLINE</span>
           <span className={`font-mono text-[9px] tracking-widest ${isLight ? "text-green-700/60" : "text-green-400/50"}`}>SAT:LOCK</span>
           <span className={`font-mono text-[9px] tracking-widest ${isLight ? "text-yellow-700/60" : "text-yellow-400/50"}`}>ENC:AES-256</span>
+          <span className={`font-mono text-[8px] tracking-wider px-1.5 py-0.2 rounded border ${webGlSupported ? "text-cyan-400 border-cyan-800/60 bg-cyan-950/30" : "text-amber-400 border-amber-800/60 bg-amber-950/30"}`}>
+            {webGlSupported ? "3D:WEBGL" : "2D:TACTICAL"}
+          </span>
         </div>
         <div className={`font-mono text-[9px] tracking-widest ${isLight ? "text-red-700/50" : "text-red-400/35"}`}>INTEL STREAM: {dataVal.toLocaleString()} PKT/S</div>
         <div className="flex items-center gap-4">
@@ -874,6 +1131,7 @@ export default function GlobeRegionSelector({ onSelect }: Props) {
               </div>
 
               <canvas
+                key={webGlSupported ? "webgl-canvas" : "2d-canvas"}
                 ref={canvasRef}
                 className="w-[280px] h-[280px] sm:w-[360px] sm:h-[360px] md:w-[460px] md:h-[460px]"
                 style={{ cursor: pointerRef.current.active ? 'grabbing' : 'grab', touchAction: 'none' }}

@@ -637,10 +637,31 @@ const dataModels = [
     { name: "triggerCount",  type: "number",   required: false, desc: "Total times triggered" },
     { name: "createdBy",     type: "string",   required: false, desc: "User ID who created the alert" },
   ]},
+  { name: "Notification", description: "Geospatial threat alert and event notification", fields: [
+    { name: "id",          type: "number",    required: true,  desc: "Auto-increment primary key" },
+    { name: "title",       type: "string",    required: true,  desc: "Threat notification title" },
+    { name: "message",     type: "string",    required: true,  desc: "Notification message content" },
+    { name: "severity",    type: "enum",      required: true,  desc: "critical | warning | info" },
+    { name: "type",        type: "string",    required: false, desc: "Event classification category" },
+    { name: "region",      type: "string",    required: false, desc: "Target geographic region" },
+    { name: "latitude",    type: "number",    required: false, desc: "Exact decimal latitude coordinate (e.g. 34.0522)" },
+    { name: "longitude",   type: "number",    required: false, desc: "Exact decimal longitude coordinate (e.g. 35.6712)" },
+    { name: "articleId",   type: "string",    required: false, desc: "Linked intelligence article ID" },
+    { name: "facilityId",  type: "string",    required: false, desc: "Linked facility ID" },
+    { name: "isRead",       type: "boolean",   required: false, desc: "Read indicator flag" },
+    { name: "createdAt",   type: "timestamp", required: true,  desc: "Ingestion/creation timestamp" },
+  ]},
 ];
 
 // ─── Changelog ───────────────────────────────────────────────────────
 const changelog = [
+  { version: "2.5.0", date: "2026-08-01", type: "major" as const, title: "Redroom V2.5 — Sovereign Upgrade & SQLite Engine", changes: [
+    "SQLite DB engine integration (file:sqlite.db) with Drizzle ORM and automatic schema migrations",
+    "Unrestricted Sovereign Deployment Upgrade Mode: zero quotas, no auth lockouts, full admin access",
+    "Geospatial alert integration: exact latitude/longitude tracking on notifications with interactive 'CENTER MAP'",
+    "Direct CMS/Admin routing enabled at /admin, /cms, and custom CMS endpoints",
+    "Automatic database migration resilience for notifications schema and threat feeds",
+  ]},
   { version: "2.4.0", date: "2026-06-01", type: "major" as const, title: "Redroom V2.4 — Enterprise Release", changes: [
     "Full ORBIT module with 10,000+ satellite tracking via SGP4 propagation",
     "SIGINT layer: ADS-B, AIS, CCTV, RF monitoring, seismic, weather overlays",
@@ -1101,7 +1122,7 @@ LLM_API_KEY=sk-your-openai-key`} />
 
             <div className={`rounded-xl border p-5 my-8 overflow-x-auto ${isLight ? "border-gray-200 bg-gray-50" : "border-gray-800/40 bg-[#080a0f]"}`}>
               <div className="text-[10px] font-mono text-gray-600 mb-4 flex items-center gap-2">
-                <Cpu size={10} /> SYSTEM ARCHITECTURE — REDROOM V2.4
+                <Cpu size={10} /> SYSTEM ARCHITECTURE — REDROOM V2.5 (SOVEREIGN UPGRADE)
               </div>
               <pre className="text-[11px] font-mono text-gray-400 leading-loose whitespace-pre">{`
 ┌─────────────────────────────────────────────────────────────────────┐
@@ -1118,7 +1139,7 @@ LLM_API_KEY=sk-your-openai-key`} />
 ┌──────────────────────────────┼───────────────────────────────────────┐
 │                    SERVER LAYER (Express 4 + tRPC 11)                 │
 │  ┌────────────────────────────────────────────────────────────────┐  │
-│  │              tRPC Router (publicProcedure / protectedProcedure) │  │
+│  │              tRPC Router (Unrestricted Sovereign Mode)         │  │
 │  └────────────────────────────────────────────────────────────────┘  │
 │  ┌────┐  ┌────┐  ┌────┐  ┌────┐  ┌────┐  ┌────┐  ┌────┐  ┌────┐  │
 │  │news│  │orbt│  │sigt│  │narr│  │faci│  │alrt│  │anlx│  │intl│  │
@@ -1126,8 +1147,8 @@ LLM_API_KEY=sk-your-openai-key`} />
 │     └───────┴────────┴───────┴────────┴───────┴────────┴───────┘    │
 │                    Data Access Layer (Drizzle ORM)                    │
 │  ┌───────────────────┐              ┌──────────────────────────────┐ │
-│  │   TiDB / MySQL    │              │   S3-compatible Object Store  │ │
-│  │  (Primary Store)  │              │   (Files, Media, Exports)    │ │
+│  │   SQLite Engine   │              │   S3-compatible Object Store  │ │
+│  │ (file:sqlite.db)  │              │   (Files, Media, Exports)    │ │
 │  └───────────────────┘              └──────────────────────────────┘ │
 └──────────────────────────────────────────────────────────────────────┘
                                │
@@ -1159,11 +1180,11 @@ LLM_API_KEY=sk-your-openai-key`} />
                     ["Maps",      "Leaflet",             "1.9",   "2D geospatial maps"],
                     ["Backend",   "Express",             "4",     "HTTP server"],
                     ["API",       "tRPC",                "11",    "Type-safe RPC layer"],
-                    ["Database",  "TiDB / MySQL",        "8.0+",  "Distributed SQL"],
+                    ["Database",  "SQLite Engine",       "3.x",   "Zero-Lock Autonomous DB (file:sqlite.db)"],
                     ["ORM",       "Drizzle",             "0.36",  "Type-safe schema & queries"],
                     ["Storage",   "S3-compatible",       "—",     "File & media storage"],
-                    ["Auth",      "JWT + OAuth2",        "—",     "Session management"],
-                    ["AI/ML",     "OpenAI-compatible LLM","—",    "Enrichment & reports"],
+                    ["Auth",      "Sovereign Admin / JWT","—",    "Unrestricted Sovereign Upgrade Mode"],
+                    ["AI/ML",     "Gemini API / LLM",    "—",     "Enrichment & reports"],
                     ["Build",     "Vite + esbuild",      "6/0.24","Frontend & server bundles"],
                   ].map(([layer, tech, ver, purpose], i) => (
                     <tr key={i} className={`border-t transition-colors ${isLight ? "border-gray-100 hover:bg-gray-50" : "border-gray-800/30 hover:bg-white/2"}`}>

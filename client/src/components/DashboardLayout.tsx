@@ -41,11 +41,11 @@ import AIChatBox, { Message } from "./AIChatBox";
 import { trpc } from "@/lib/trpc";
 
 const menuItems = [
-  { icon: LayoutDashboard, label: "Intel Dashboard", path: "/" },
-  { icon: ShieldCheck, label: "C4ISR Command", path: "/c4isr" },
-  { icon: Satellite, label: "Orbit Tracker", path: "/orbit" },
-  { icon: Radio, label: "SIGINT Panel", path: "/sigint" },
-  { icon: FileText, label: "Documentation", path: "/docs" },
+  { icon: LayoutDashboard, label: "Панель разведки", path: "/" },
+  { icon: ShieldCheck, label: "Командный центр C4ISR", path: "/c4isr" },
+  { icon: Satellite, label: "Трекинг спутников Orbit", path: "/orbit" },
+  { icon: Radio, label: "Радиоразведка SIGINT", path: "/sigint" },
+  { icon: FileText, label: "Документация", path: "/docs" },
 ];
 
 const SIDEBAR_WIDTH_KEY = "sidebar-width";

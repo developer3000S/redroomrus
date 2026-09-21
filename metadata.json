@@ -1,0 +1,6 @@
+{
+  "name": "Redroom",
+  "description": "Open-Source Geopolitical Intelligence Platform — Real-time OSINT, news classification, satellite tracking, and threat monitoring.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

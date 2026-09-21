@@ -1,6 +1,6 @@
 import { publicProcedure, router } from "../_core/trpc";
 import { z } from "zod";
-import { drizzle } from "drizzle-orm/postgres-js";
+import { getDb } from "../db";
 import { sigintCameras, countryIntelData, articles } from "../../drizzle/schema";
 import { eq, desc, and } from "drizzle-orm";
 import { getLiveCameras, type LiveCamera } from "./liveCameras";
@@ -45,12 +45,8 @@ function decodeNavStatus(code: number): string {
 
 // ─── CCTV: Read verified cameras from database ─────────────────────────────
 
-let _sigintDb: ReturnType<typeof drizzle> | null = null;
-function getSigintDb() {
-  if (!_sigintDb && process.env.DATABASE_URL) {
-    _sigintDb = drizzle(process.env.DATABASE_URL);
-  }
-  return _sigintDb;
+async function getSigintDb() {
+  return await getDb();
 }
 
 // Cache cameras from DB (refresh every 5 minutes)

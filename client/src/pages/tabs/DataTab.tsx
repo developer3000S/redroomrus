@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useMemo } from "react";
 import { trpc } from "@/lib/trpc";
 import CountryNetworkGraph from "@/components/CountryNetworkGraph";
+import ThreatAnalyticsPanel from "@/components/ThreatAnalyticsPanel";
 import { usePageVisible } from "@/hooks/usePageVisible";
 import {
   Database, Download, Globe, Shield, AlertTriangle, Users,
@@ -862,12 +863,15 @@ function AnalyticsSection({ region, articleStats, topicDist }: {
   const maxСтатьи = Math.max(...countryHeat.map(c => c.articles));
 
   return (
-    <div className="p-6 overflow-y-auto h-full">
-      <div className="mb-5">
-        <h2 className="text-sm font-bold text-primary mb-1 tracking-wider">INTELLIGENCE ANALYTICS</h2>
+    <div className="p-6 overflow-y-auto h-full space-y-6">
+      {/* ─── Interactive Recharts Threat Summary Panel ─── */}
+      <ThreatAnalyticsPanel initialRegion={region} />
+
+      <div>
+        <h2 className="text-sm font-bold text-primary mb-1 tracking-wider">ПОДРОБНАЯ АНАЛИТИКА D3 И RECHARTS</h2>
         <p className="text-sm text-muted-foreground leading-relaxed">
-          Statistical analysis of {articleStats?.total ?? 0} articles across the {region} region.
-          Trend detection, sentiment tracking, topic distribution, and country intelligence heatmap.
+          Статистический анализ {articleStats?.total ?? 0} сводок по региону «{region === "Global" ? "Глобальный регион" : region}».
+          Определение трендов, анализ тональности, распределение тематик и тепловая карта разведданных по странам.
         </p>
       </div>
 
@@ -1032,7 +1036,7 @@ export default function DataTab({ region }: DataTabProps) {
   const [popSortDir, setPopSortDir] = useState<"asc" | "desc">("desc");
   const animRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  const { data: unИсточники } = trpc.ref.unИсточники.useQuery({ region });
+  const { data: unИсточники } = trpc.ref.unSources.useQuery({ region });
   const { data: dbGoogleNewsTopics } = trpc.ref.googleNewsTopics.useQuery({ region });
   const { data: agencies } = trpc.agencies.list.useQuery({ region, limit: 200 });
   const { data: facilityStats } = trpc.facilities.stats.useQuery({ region });

@@ -3,12 +3,10 @@
  * All URLs point to actual news sources — no placeholders.
  * Reference checker validates each URL before insertion.
  */
-import { drizzle } from "drizzle-orm/postgres-js";
+import { getDb } from "./db";
 import { articles, newsAgencies } from "../drizzle/schema";
 import { eq, sql } from "drizzle-orm";
 import { checkReference } from "./referenceChecker";
-
-const db = drizzle(process.env.DATABASE_URL!);
 
 // Real articles from verified MENA news sources
 const realArticles = [
@@ -479,6 +477,8 @@ const realArticles = [
 
 async function seedRealArticles() {
   console.log("🔍 Reference Checker Engine: Validating all article URLs...\n");
+  const db = await getDb();
+  if (!db) throw new Error("Database not connected");
 
   let valid = 0;
   let invalid = 0;
@@ -522,7 +522,7 @@ async function seedRealArticles() {
         importance: article.importance,
         isBreaking: article.isBreaking,
         publishedAt: article.publishedAt,
-      }).onDuplicateKeyUpdate({ set: { title: article.title } });
+      }).onConflictDoNothing();
       inserted++;
     } catch (err: any) {
       console.log(`  ⚠️  Skipped (duplicate or error): ${article.title.substring(0, 50)}`);

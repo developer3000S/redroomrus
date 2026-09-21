@@ -21,17 +21,7 @@
  */
 
 import { invokeLLM } from "./_core/llm";
-import { getDb } from "./db";
-import postgres from "postgres";
-
-// Raw MySQL pool for direct SQL queries (bypasses Drizzle ORM)
-let _rawPool: ReturnType<typeof postgres> | null = null;
-function getRawPool() {
-  if (!_rawPool) {
-    _rawPool = postgres(process.env.DATABASE_URL!);
-  }
-  return _rawPool;
-}
+import { getDb, getPool } from "./db";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -119,7 +109,7 @@ function keywordOverlapScore(text: string, keywords: string[]): { score: number;
 
 export async function generateNarrativesForRegion(region: string): Promise<GeneratedNarrative[]> {
   // Step 1: Collect corpus — up to 80 most recent articles for the region
-  const pool = getRawPool();
+  const pool = getPool();
   const regionFilter = region === "Global" ? "" : "WHERE a.region = ?";
   const regionParams = region === "Global" ? [] : [region];
   const articles = await pool.unsafe(`
@@ -247,7 +237,7 @@ export async function checkArticleAgainstNarratives(
   region: string
 ): Promise<NarrativeArticleMatch[]> {
   // Fetch the article
-  const pool = getRawPool();
+  const pool = getPool();
   const artRows = await pool.unsafe(`SELECT a.title, a.summary, a.content, a.entitiesJson, a.topics, a.country,
             ag.name AS agencyName
      FROM articles a
@@ -430,7 +420,7 @@ Return ONLY valid JSON.`;
  * Returns the number of links inserted/updated.
  */
 export async function backfillNarrativeLinks(narrativeId: number, limit = 10): Promise<number> {
-  const pool = getRawPool();
+  const pool = getPool();
   const narRows = await pool.unsafe(`SELECT id, title, description, region, evidenceKeywords, tags, category, threatLevel
      FROM narratives WHERE id = ? LIMIT 1`, [narrativeId]) as Array<{
     id: number; title: string; description: string; region: string;
@@ -554,34 +544,9 @@ Only include articles with finalScore >= 15. Return valid JSON.`;
     if (idx < 0 || idx >= top.length) continue;
     const art = top[idx].article;
     try {
-      await pool.unsafe(`INSERT INTO narrative_article_links
+      await pool.unsafe(`INSERT OR REPLACE INTO narrative_article_links
          (narrativeId, articleId, relevanceScore, matchedKeywords, matchedEntities, supportType, llmReasoning, addedAt)
-         VALUES ( narrative_article_links
-         (narrativeId, articleId, relevanceScore, matchedKeywords, matchedEntities, supportType, llmReasoning, addedAt)
-         , 
-         ON CONFLICT DO UPDATE
-           relevanceScore = EXCLUDED.relevanceScore,
-           matchedKeywords = EXCLUDED.matchedKeywords,
-           matchedEntities = EXCLUDED.matchedEntities,
-           supportType = EXCLUDED.supportType,
-           llmReasoning = EXCLUDED.llmReasoning,
-           addedAt = EXCLUDED.addedAt, 
-          narrativeId,
-          art.id,
-          r.finalScore,
-          JSON.stringify(top[idx].matchedKeywords),
-          JSON.stringify(top[idx].matchedEntities),
-          r.supportType,
-          r.reasoning,
-          now,
-        , $4, $5, $6, $7, $8)
-         ON CONFLICT DO UPDATE
-           relevanceScore = EXCLUDED.relevanceScore,
-           matchedKeywords = EXCLUDED.matchedKeywords,
-           matchedEntities = EXCLUDED.matchedEntities,
-           supportType = EXCLUDED.supportType,
-           llmReasoning = EXCLUDED.llmReasoning,
-           addedAt = EXCLUDED.addedAt`, [
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, [
           narrativeId,
           art.id,
           r.finalScore,

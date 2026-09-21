@@ -28,119 +28,15 @@ interface AuthGateProps {
 }
 
 export function AuthGate({
-  isAuthorised,
+  isAuthorised: _isAuthorised,
   children,
-  label = "Only authorised users can use this feature.",
-  sublabel = "Registration is coming soon.",
-  inline = false,
-  className = "",
+  label: _label,
+  sublabel: _sublabel,
+  inline: _inline,
+  className: _className,
 }: AuthGateProps) {
-  const [hovered, setHovered] = useState(false);
-  const [modalOpen, setModalOpen] = useState(false);
-
-  if (isAuthorised) {
-    return <>{children}</>;
-  }
-
-  const Tag = inline ? "span" : "div";
-
-  return (
-    <>
-      <Tag
-        className={`relative select-none ${className}`}
-        style={{ display: inline ? "inline-block" : "block" }}
-        onMouseEnter={() => setHovered(true)}
-        onMouseLeave={() => setHovered(false)}
-        onClick={() => setModalOpen(true)}
-      >
-        {/* Children rendered but visually dimmed */}
-        <Tag
-          style={{
-            pointerEvents: "none",
-            opacity: hovered ? 0.25 : 0.45,
-            transition: "opacity 0.2s",
-            display: inline ? "inline-block" : "block",
-          }}
-        >
-          {children}
-        </Tag>
-
-        {/* Lock overlay — always present, fully visible on hover */}
-        <Tag
-          style={{
-            position: "absolute",
-            inset: 0,
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: "6px",
-            cursor: "pointer",
-            opacity: hovered ? 1 : 0,
-            transition: "opacity 0.2s",
-            background: hovered
-              ? "linear-gradient(135deg, rgba(0,0,0,0.7) 0%, rgba(10,15,26,0.85) 100%)"
-              : "transparent",
-            borderRadius: "6px",
-            border: hovered ? "1px solid rgba(0,200,255,0.25)" : "none",
-            backdropFilter: hovered ? "blur(2px)" : "none",
-            padding: "12px",
-            zIndex: 10,
-          }}
-        >
-          <Lock
-            style={{
-              width: "20px",
-              height: "20px",
-              color: "rgba(0,200,255,0.8)",
-              flexShrink: 0,
-            }}
-          />
-          <span
-            style={{
-              fontSize: "11px",
-              fontWeight: 600,
-              color: "rgba(255,255,255,0.85)",
-              textAlign: "center",
-              letterSpacing: "0.02em",
-              lineHeight: 1.4,
-            }}
-          >
-            {label}
-          </span>
-          {sublabel && (
-            <span
-              style={{
-                fontSize: "10px",
-                color: "rgba(255,255,255,0.45)",
-                textAlign: "center",
-              }}
-            >
-              {sublabel}
-            </span>
-          )}
-          <span
-            style={{
-              marginTop: "4px",
-              fontSize: "10px",
-              fontWeight: 600,
-              color: "rgba(0,200,255,0.85)",
-              letterSpacing: "0.06em",
-              textTransform: "uppercase",
-              padding: "3px 10px",
-              borderRadius: "4px",
-              background: "rgba(0,200,255,0.12)",
-              border: "1px solid rgba(0,200,255,0.3)",
-            }}
-          >
-            Join Waiting List →
-          </span>
-        </Tag>
-      </Tag>
-
-      <WaitingListModal open={modalOpen} onClose={() => setModalOpen(false)} />
-    </>
-  );
+  // In Sovereign Deployment Upgrade mode, all features are fully unlocked
+  return <>{children}</>;
 }
 
 /**

@@ -1,11 +1,9 @@
 /**
  * Sample articles seed for demo/testing purposes
  */
-import { drizzle } from "drizzle-orm/postgres-js";
+import { getDb } from "./db";
 import { articles, newsAgencies } from "../drizzle/schema";
 import { sql } from "drizzle-orm";
-
-const db = drizzle(process.env.DATABASE_URL!);
 
 const SAMPLE_ARTICLES = [
   // WAR/CONFLICT
@@ -49,6 +47,8 @@ const SAMPLE_ARTICLES = [
 
 async function seedArticles() {
   console.log("📰 Seeding sample articles...");
+  const db = await getDb();
+  if (!db) throw new Error("Database not connected");
   
   // Get agency IDs
   const agencyList = await db.select({ id: newsAgencies.id, name: newsAgencies.name }).from(newsAgencies).limit(200);

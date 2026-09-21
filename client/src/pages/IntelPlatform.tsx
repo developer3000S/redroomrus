@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
+import { motion, AnimatePresence } from "framer-motion";
 import { useTheme } from "@/contexts/ThemeContext";
 import LiveTab from "./tabs/LiveTab";
 import CompareTab from "./tabs/CompareTab";
@@ -14,12 +15,16 @@ import {
   Globe, BarChart3, Database, Rss, Network,
   Bell, Sun, Moon, Zap, Shield, ChevronDown,
   RefreshCw, AlertTriangle, Radio, CheckCircle2,
-  Maximize2, Minimize2, Activity, Clock
+  Maximize2, Minimize2, Activity, Clock, Flame, Sparkles, BarChart2
 } from "lucide-react";
 import SourcesTab from "./tabs/SourcesTab";
 import VerifyTab from "./tabs/VerifyTab";
 import { UpgradeButton } from "@/components/UpgradeButton";
 import FacilitiesTab from "./tabs/FacilitiesTab";
+import ThreatLevelHeatMap from "@/components/ThreatLevelHeatMap";
+import GlobalThreatRadar from "@/components/GlobalThreatRadar";
+import RegionalSummaryModal from "@/components/RegionalSummaryModal";
+import ThreatAnalyticsPanel from "@/components/ThreatAnalyticsPanel";
 import { usePageVisible } from "@/hooks/usePageVisible";
 import { useLocation } from "wouter";
 import DisclaimerModal from "@/components/DisclaimerModal";
@@ -29,10 +34,11 @@ import {
   HEADER_PREFS_KEY,
 } from "@/lib/headerPrefs";
 
-type Tab = "live" | "compare" | "data" | "feed" | "explore" | "sources" | "verify" | "facilities";
+type Tab = "live" | "heatmap" | "compare" | "data" | "feed" | "explore" | "sources" | "verify" | "facilities";
 
 const TABS: { id: Tab; label: string; icon: React.ReactNode; description: string }[] = [
   { id: "live", label: "КАРТА", icon: <Globe size={12} />, description: "Разведка по карте в реальном времени" },
+  { id: "heatmap", label: "УГРОЗЫ", icon: <Flame size={12} className="text-red-400" />, description: "D3 Интерактивная тепловая карта угроз" },
   { id: "compare", label: "СРАВНЕНИЕ", icon: <BarChart3 size={12} />, description: "Региональный анализ" },
   { id: "data", label: "ДАННЫЕ", icon: <Database size={12} />, description: "Обозреватель данных" },
   { id: "feed", label: "ЛЕНТА", icon: <Rss size={12} />, description: "Новостная лента" },
@@ -44,6 +50,20 @@ const TABS: { id: Tab; label: string; icon: React.ReactNode; description: string
 
 // REGIONS are loaded from the database — fallback used until DB responds
 const FALLBACK_REGIONS = ["MENA","Global","Europe","East Asia","Asia-Pacific","South Asia","Central Asia","Sub-Saharan Africa","North Africa","Americas","Latin America"];
+
+const REGION_DISPLAY_MAP: Record<string, string> = {
+  "MENA": "Ближний Восток (MENA)",
+  "Global": "Весь мир (Глобальный)",
+  "Europe": "Европа",
+  "East Asia": "Восточная Азия",
+  "Asia-Pacific": "Азиатско-Тихоокеанский",
+  "South Asia": "Южная Азия",
+  "Central Asia": "Центральная Азия",
+  "Sub-Saharan Africa": "Африка к югу от Сахары",
+  "North Africa": "Северная Африка",
+  "Americas": "Америка",
+  "Latin America": "Латинская Америка",
+};
 
 const ONBOARDING_KEY = "geoint_region_selected";
 
@@ -68,6 +88,9 @@ export default function IntelPlatform() {
   const [verifyArticleId, setVerifyArticleId] = useState<number | null>(null);
   const [liveCountryFilter, setLiveCountryFilter] = useState<string | undefined>(undefined);
   const [statusBarCollapsed, setStatusBarCollapsed] = useState(true);
+  const [showThreatRadarModal, setShowThreatRadarModal] = useState(false);
+  const [showAnalyticsModal, setShowAnalyticsModal] = useState(false);
+  const [showRegionalSummaryModal, setShowRegionalSummaryModal] = useState(false);
 
   // ── Header prefs (DB-backed via tRPC, localStorage as fallback cache) ──────
   const { data: dbHeaderPrefs, isLoading: prefsLoading } = trpc.headerPrefs.getPrefs.useQuery(
@@ -140,6 +163,29 @@ export default function IntelPlatform() {
     setActiveTab("live");
   }, []);
 
+  const [focusedCoordinate, setFocusedCoordinate] = useState<{
+    latitude: number;
+    longitude: number;
+    title?: string;
+    severity?: string;
+  } | null>(null);
+
+  const handleSelectNotificationCoordinates = useCallback((
+    notif: any,
+    coords: { latitude: number; longitude: number }
+  ) => {
+    setFocusedCoordinate({
+      latitude: coords.latitude,
+      longitude: coords.longitude,
+      title: notif.title,
+      severity: notif.severity ?? "critical",
+    });
+    // Ensure map view is visible
+    if (activeTab !== "live" && activeTab !== "heatmap") {
+      setActiveTab("live");
+    }
+  }, [activeTab]);
+
   const { theme, toggleTheme } = useTheme();
 
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -153,8 +199,34 @@ export default function IntelPlatform() {
   useEffect(() => {
     const onFsChange = () => setIsFullscreen(!!document.fullscreenElement);
     document.addEventListener('fullscreenchange', onFsChange);
-    return () => document.removeEventListener('fullscreenchange', onFsChange);
-  }, []);
+
+    const onNavigateCoords = (e: CustomEvent<{ latitude: number; longitude: number; title?: string }>) => {
+      if (e.detail) {
+        setFocusedCoordinate({
+          latitude: e.detail.latitude,
+          longitude: e.detail.longitude,
+          title: e.detail.title,
+          severity: "critical",
+        });
+        setActiveTab("live");
+      }
+    };
+
+    const onExploreArticle = (e: CustomEvent<string>) => {
+      if (e.detail) {
+        handleExploreArticle(e.detail);
+      }
+    };
+
+    window.addEventListener('intel:navigate-coords' as any, onNavigateCoords);
+    window.addEventListener('intel:explore-article' as any, onExploreArticle);
+
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      window.removeEventListener('intel:navigate-coords' as any, onNavigateCoords);
+      window.removeEventListener('intel:explore-article' as any, onExploreArticle);
+    };
+  }, [handleExploreArticle]);
 
   const { data: dbRegions } = trpc.ref.regions.useQuery();
   const REGIONS = dbRegions?.map(r => r.name) ?? FALLBACK_REGIONS;
@@ -263,33 +335,46 @@ export default function IntelPlatform() {
                   <span className="text-muted-foreground">СРОЧНО: <span className="text-danger">{stats?.breaking ?? '—'}</span></span>
                   <span className="text-muted-foreground">СЕГОДНЯ: <span className="text-neon">{stats?.today ?? '—'}</span></span>
                 </div>
+              </div>
+            </div>
           </div>
         );
       case "region":
         return (
-          <div key="region" className="relative">
+          <div key="region" className="flex items-center gap-1.5">
+            <div className="relative">
+              <button
+                onClick={() => setShowRegionDropdown(v => !v)}
+                className="flex items-center gap-1 md:gap-1.5 px-2 md:px-3 py-1 border border-border text-mono text-[10px] text-muted-foreground hover:border-primary hover:text-primary transition-all"
+                style={ov.textColor || ov.bgColor ? ovStyle({}) : undefined}
+              >
+                <Globe size={10} />
+                {ov.labelOverride ?? REGION_DISPLAY_MAP[selectedRegion] ?? selectedRegion}
+                <ChevronDown size={10} />
+              </button>
+              {showRegionDropdown && (
+                <div className="absolute right-0 top-full mt-1 bg-card border border-border z-50 min-w-[160px]">
+                  {REGIONS.map(r => (
+                    <button
+                      key={r}
+                      onClick={() => { setSelectedRegion(r); setShowRegionDropdown(false); }}
+                      className={`w-full text-left px-3 py-1.5 text-mono text-[10px] hover:bg-primary/10 hover:text-primary transition-all ${selectedRegion === r ? 'text-primary bg-primary/5 font-bold' : 'text-muted-foreground'}`}
+                    >
+                      {REGION_DISPLAY_MAP[r] ?? r}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <button
-              onClick={() => setShowRegionDropdown(v => !v)}
-              className="flex items-center gap-1 md:gap-1.5 px-2 md:px-3 py-1 border border-border text-mono text-[10px] text-muted-foreground hover:border-primary hover:text-primary transition-all"
-              style={ov.textColor || ov.bgColor ? ovStyle({}) : undefined}
+              onClick={() => setShowRegionalSummaryModal(true)}
+              className="flex items-center gap-1 px-2 py-1 border border-cyan-500/40 hover:border-cyan-400 bg-cyan-950/40 hover:bg-cyan-900/50 text-cyan-300 font-mono text-[10px] rounded transition-all shadow-sm"
+              title="Сгенерировать сводку по выбранному региону с помощью ИИ и данных SQLite"
             >
-              <Globe size={10} />
-              {ov.labelOverride ?? selectedRegion}
-              <ChevronDown size={10} />
+              <Sparkles size={11} className="text-amber-400 animate-pulse" />
+              <span className="hidden sm:inline">СВОДКА</span>
             </button>
-            {showRegionDropdown && (
-              <div className="absolute right-0 top-full mt-1 bg-card border border-border z-50 min-w-[120px]">
-                {REGIONS.map(r => (
-                  <button
-                    key={r}
-                    onClick={() => { setSelectedRegion(r); setShowRegionDropdown(false); }}
-                    className={`w-full text-left px-3 py-1.5 text-mono text-[10px] hover:bg-primary/10 hover:text-primary transition-all ${selectedRegion === r ? 'text-primary bg-primary/5' : 'text-muted-foreground'}`}
-                  >
-                    {r}
-                  </button>
-                ))}
-              </div>
-            )}
           </div>
         );
 
@@ -298,7 +383,7 @@ export default function IntelPlatform() {
           <button
             key="globe"
             onClick={() => setShowOnboarding(true)}
-            title={ov.labelOverride ?? "Open Region Intelligence Selector"}
+            title={ov.labelOverride ?? "Открыть селектор регионов разведки"}
             className="relative flex items-center justify-center w-7 h-7 rounded-full border border-primary/40 hover:border-primary transition-all group"
             style={ov.textColor || ov.bgColor ? ovStyle({}) : undefined}
           >
@@ -317,11 +402,11 @@ export default function IntelPlatform() {
             onClick={handleCrawl}
             disabled={crawling}
             className="relative hidden sm:flex items-center gap-1.5 px-3 py-1 border border-border text-mono text-[10px] text-muted-foreground hover:border-primary hover:text-primary transition-all disabled:opacity-50"
-            title={`Trigger intelligence crawl${activeMissionCount > 0 ? ` · ${activeMissionCount} active mission${activeMissionCount !== 1 ? 's' : ''}` : ''}`}
+            title={`Запустить сбор разведданных${activeMissionCount > 0 ? ` · ${activeMissionCount} активных задач` : ''}`}
             style={ov.textColor || ov.bgColor ? ovStyle({}) : undefined}
           >
             <RefreshCw size={10} className={crawling ? 'animate-spin' : ''} />
-            {ov.labelOverride ?? (crawling ? 'CRAWLING' : 'CRAWL')}
+            {ov.labelOverride ?? (crawling ? 'СБОР...' : 'СБОР')}
             {activeMissionCount > 0 && (
               <span className="absolute -top-1.5 -right-1.5 min-w-[14px] h-3.5 px-0.5 rounded-full bg-cyan-500 text-[8px] font-bold text-black flex items-center justify-center leading-none">
                 {activeMissionCount > 99 ? '99+' : activeMissionCount}
@@ -337,6 +422,7 @@ export default function IntelPlatform() {
             onClick={() => setShowNotifications(v => !v)}
             className="relative flex items-center gap-1 px-2 py-1 border border-border text-muted-foreground hover:border-primary hover:text-primary transition-all"
             style={ov.textColor || ov.bgColor ? ovStyle({}) : undefined}
+            title="Панель уведомлений и алертов"
           >
             {criticalCount > 0 ? (
               <AlertTriangle size={12} className="text-danger blink" />
@@ -357,7 +443,7 @@ export default function IntelPlatform() {
             key="fullscreen"
             onClick={toggleFullscreen}
             className="hidden sm:flex items-center gap-1 px-2 py-1 border border-border text-muted-foreground hover:border-primary hover:text-primary transition-all"
-            title={ov.labelOverride ?? (isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen')}
+            title={ov.labelOverride ?? (isFullscreen ? 'Выход из полноэкранного режима' : 'Полноэкранный режим')}
             style={ov.textColor || ov.bgColor ? ovStyle({}) : undefined}
           >
             {isFullscreen ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
@@ -374,13 +460,13 @@ export default function IntelPlatform() {
             href="/docs"
             className="flex items-center gap-1.5 px-2 py-0.5 rounded font-mono text-[10px] border transition-all"
             style={ovStyle({ background: 'rgba(34,197,94,0.08)', borderColor: 'rgba(34,197,94,0.35)', color: 'rgba(34,197,94,0.9)', textDecoration: 'none' })}
-            title="Documentation"
+            title="Документация платформы"
           >
             <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
               <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
             </svg>
-            <span className="hidden sm:inline">{ov.labelOverride ?? 'DOCS'}</span>
+            <span className="hidden sm:inline">{ov.labelOverride ?? 'ДОК'}</span>
           </a>
         );
 
@@ -395,10 +481,10 @@ export default function IntelPlatform() {
               borderColor: theme === 'light' ? 'rgba(245,158,11,0.4)' : 'rgba(99,102,241,0.4)',
               color: theme === 'light' ? '#f59e0b' : '#818cf8',
             })}
-            title="Toggle theme"
+            title="Переключить тему оформления"
           >
             {theme === 'dark' ? <Sun size={11} /> : <Moon size={11} />}
-            <span className="hidden sm:inline">{ov.labelOverride ?? (theme === 'dark' ? 'LIGHT' : 'DARK')}</span>
+            <span className="hidden sm:inline">{ov.labelOverride ?? (theme === 'dark' ? 'СВЕТЛАЯ' : 'ТЕМНАЯ')}</span>
           </button>
         );
 
@@ -534,6 +620,24 @@ export default function IntelPlatform() {
             SIGINT
           </a>
 
+          <button
+            onClick={() => setShowThreatRadarModal(true)}
+            className="nav-tab flex items-center gap-1.5 border-l border-border/30 ml-1 pl-2 font-bold text-cyan-400 hover:text-cyan-300 transition-all group"
+            title="Открыть глобальный угрозорадар OSINT"
+          >
+            <Radio size={12} className="text-cyan-400 animate-pulse group-hover:scale-110 transition-transform" />
+            <span>УГРОЗОРАДАР D3</span>
+          </button>
+
+          <button
+            onClick={() => setShowAnalyticsModal(true)}
+            className="nav-tab flex items-center gap-1.5 border-l border-border/30 ml-1 pl-2 font-bold text-amber-400 hover:text-amber-300 transition-all group"
+            title="Панель с интерактивными графиками угроз из SQLite (Recharts)"
+          >
+            <BarChart2 size={12} className="text-amber-400 group-hover:scale-110 transition-transform" />
+            <span>АНАЛИТИКА УГРОЗ</span>
+          </button>
+
           <div className="ml-auto flex items-center gap-2 pr-2">
             {statusBarCollapsed && (
               <button
@@ -612,31 +716,125 @@ export default function IntelPlatform() {
       )}
 
       {/* ─── Main Content ────────────────────────────────────────────────── */}
-      <main className="flex-1 overflow-hidden relative z-10">
-        {activeTab === "live" && <LiveTab region={selectedRegion} onExplore={handleExploreArticle} onVerify={handleVerifyArticle} initialCountryFilter={liveCountryFilter} onCountryFilterUsed={() => setLiveCountryFilter(undefined)} />}
-        {activeTab === "compare" && <CompareTab region={selectedRegion} onDrillDownCountry={handleDrillDownCountry} />}
-        {activeTab === "data" && <DataTab region={selectedRegion} />}
-        {activeTab === "feed" && <FeedTab region={selectedRegion} onExplore={handleExploreArticle} onVerify={handleVerifyArticle} />}
-        {activeTab === "explore" && <ExploreTab region={selectedRegion} initialQuery={exploreQuery} onQueryUsed={() => setExploreQuery("")} />}
-        {activeTab === "sources" && <SourcesTab region={selectedRegion} initialSubTab={sourcesInitialSubTab} />}
-        {activeTab === "verify" && <VerifyTab region={selectedRegion} initialArticleId={verifyArticleId} />}
-        {activeTab === "facilities" && <FacilitiesTab region={selectedRegion} />}
+      <main className="flex-1 overflow-hidden relative z-10 bg-background">
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={activeTab}
+            initial={{ opacity: 0, scale: 0.995, y: 3 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.995, y: -3 }}
+            transition={{ duration: 0.2, ease: "easeInOut" }}
+            className="w-full h-full"
+          >
+            {activeTab === "live" && <LiveTab region={selectedRegion} focusedLocation={focusedCoordinate} onExplore={handleExploreArticle} onVerify={handleVerifyArticle} initialCountryFilter={liveCountryFilter} onCountryFilterUsed={() => setLiveCountryFilter(undefined)} />}
+            {activeTab === "heatmap" && <ThreatLevelHeatMap region={selectedRegion} focusedLocation={focusedCoordinate} onSelectCountry={handleDrillDownCountry} />}
+            {activeTab === "compare" && <CompareTab region={selectedRegion} onDrillDownCountry={handleDrillDownCountry} />}
+            {activeTab === "data" && <DataTab region={selectedRegion} />}
+            {activeTab === "feed" && <FeedTab region={selectedRegion} onExplore={handleExploreArticle} onVerify={handleVerifyArticle} />}
+            {activeTab === "explore" && <ExploreTab region={selectedRegion} initialQuery={exploreQuery} onQueryUsed={() => setExploreQuery("")} />}
+            {activeTab === "sources" && <SourcesTab region={selectedRegion} initialSubTab={sourcesInitialSubTab} />}
+            {activeTab === "verify" && <VerifyTab region={selectedRegion} initialArticleId={verifyArticleId} />}
+            {activeTab === "facilities" && <FacilitiesTab region={selectedRegion} />}
+          </motion.div>
+        </AnimatePresence>
       </main>
 
       {/* ─── Live Ticker ─────────────────────────────────────────────────── */}
       <LiveTicker region={selectedRegion} />
 
       {/* ─── Notification Panel ──────────────────────────────────────────── */}
-      {showNotifications && (
-        <NotificationPanel
-          notifications={notifications ?? []}
-          onClose={() => setShowNotifications(false)}
-        />
-      )}
+      <AnimatePresence>
+        {showNotifications && (
+          <motion.div
+            initial={{ opacity: 0, x: 300 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: 300 }}
+            transition={{ type: "spring", stiffness: 300, damping: 30 }}
+            className="fixed top-12 right-2 z-50"
+          >
+            <NotificationPanel
+              notifications={notifications ?? []}
+              onClose={() => setShowNotifications(false)}
+              onSelectNotificationCoordinates={handleSelectNotificationCoordinates}
+              onExploreAlert={(alert) => {
+                if (alert.title) {
+                  handleExploreArticle(alert.title);
+                  setShowNotifications(false);
+                }
+              }}
+            />
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {showRegionDropdown && (
         <div className="fixed inset-0 z-40" onClick={() => setShowRegionDropdown(false)} />
       )}
+
+      {/* ─── Global Threat Radar Modal Overlay ───────────────────────────── */}
+      <AnimatePresence>
+        {showThreatRadarModal && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            className="fixed inset-0 z-[9990] flex items-center justify-center bg-black/85 backdrop-blur-md p-2 md:p-6"
+          >
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0, y: 10 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ scale: 0.95, opacity: 0, y: 10 }}
+              transition={{ type: "spring", stiffness: 300, damping: 28 }}
+              className="w-full h-full max-w-7xl max-h-[90vh] bg-[#040810] border border-cyan-500/50 rounded-xl shadow-2xl overflow-hidden flex flex-col"
+            >
+              <GlobalThreatRadar
+                region={selectedRegion}
+                isModal={true}
+                onClose={() => setShowThreatRadarModal(false)}
+                onSelectIncident={(inc) => {
+                  if (inc.title) {
+                    // Option to explore
+                  }
+                }}
+              />
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ─── Threat Analytics Recharts Modal Overlay ────────────────────── */}
+      <AnimatePresence>
+        {showAnalyticsModal && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            className="fixed inset-0 z-[9990] flex items-center justify-center bg-black/85 backdrop-blur-md p-2 md:p-6"
+          >
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0, y: 10 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ scale: 0.95, opacity: 0, y: 10 }}
+              transition={{ type: "spring", stiffness: 300, damping: 28 }}
+              className="w-full h-full max-w-7xl max-h-[92vh] overflow-hidden flex flex-col"
+            >
+              <ThreatAnalyticsPanel
+                initialRegion={selectedRegion}
+                onClose={() => setShowAnalyticsModal(false)}
+              />
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ─── Regional Summary Modal Overlay ────────────────────────────── */}
+      <RegionalSummaryModal
+        isOpen={showRegionalSummaryModal}
+        onClose={() => setShowRegionalSummaryModal(false)}
+        region={selectedRegion}
+      />
     </div>
   );
 }

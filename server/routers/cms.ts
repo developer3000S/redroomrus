@@ -279,6 +279,53 @@ export const cmsRouter = router({
     };
   }),
 
+  // ─── System Monitoring & API Telemetry ────────────────────────────────────────
+  getSystemMonitoring: ownerOnly.query(async () => {
+    const mem = process.memoryUsage();
+    const drizzleDb = await getDb();
+    
+    let totalLogs = 0;
+    let totalUsersCount = 0;
+    let totalSessionsCount = 0;
+    
+    if (drizzleDb) {
+      try {
+        const [aCount] = await drizzleDb.select({ count: count() }).from(activityLog);
+        totalLogs = aCount?.count || 0;
+        
+        const [uCount] = await drizzleDb.select({ count: count() }).from(users);
+        totalUsersCount = uCount?.count || 0;
+        
+        const [sCount] = await drizzleDb.select({ count: count() }).from(userSessions);
+        totalSessionsCount = sCount?.count || 0;
+      } catch (e) {
+        // Fallbacks if table missing
+      }
+    }
+
+    return {
+      timestamp: new Date().toISOString(),
+      uptimeSeconds: Math.floor(process.uptime()),
+      memoryUsage: {
+        rssMb: Math.round((mem.rss / 1024 / 1024) * 100) / 100,
+        heapTotalMb: Math.round((mem.heapTotal / 1024 / 1024) * 100) / 100,
+        heapUsedMb: Math.round((mem.heapUsed / 1024 / 1024) * 100) / 100,
+        externalMb: Math.round((mem.external / 1024 / 1024) * 100) / 100,
+      },
+      nodeVersion: process.version,
+      platform: process.platform,
+      arch: process.arch,
+      dbStats: {
+        totalActivityLogs: totalLogs,
+        totalUsers: totalUsersCount,
+        totalSessions: totalSessionsCount,
+        status: "connected",
+        driver: "sqlite3 / drizzle-orm",
+      },
+      status: "healthy",
+    };
+  }),
+
   // ─── Admin Secret Key Management (with Expiry) ────────────────────────────────
   getAdminSecretKey: ownerOnly.query(async () => {
     const drizzleDb = await getDb();

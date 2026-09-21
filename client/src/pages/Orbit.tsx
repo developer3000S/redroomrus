@@ -2826,7 +2826,13 @@ export default function Orbit() {
     const w = canvasRef.current.clientWidth || window.innerWidth;
     const h = canvasRef.current.clientHeight || window.innerHeight;
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+    } catch (e) {
+      console.warn("Orbit: WebGL context creation failed:", e);
+      return;
+    }
     renderer.setSize(w, h);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setClearColor(isLight ? 0xe8eef4 : 0x000005);

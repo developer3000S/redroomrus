@@ -1,4 +1,4 @@
-# Redroom V2.4.1 — Платформа геополитической разведки на основе открытых источников (OSINT)
+# Redroom V2.5 — Платформа геополитической разведки на основе открытых источников (OSINT) & Sovereign Deployment Upgrade
 
 > **Инициатива [Owlink.ai](https://owlink.ai)** — *Скрытая разведка для государственных структур и общества*
 > Разработано **Alexsai** · Доступно на [redroom.live](https://redroom.live)
@@ -7,6 +7,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.x-blue.svg)](https://www.typescriptlang.org/)
 [![React](https://img.shields.io/badge/React-19-61DAFB.svg)](https://react.dev/)
 [![tRPC](https://img.shields.io/badge/tRPC-11-2596BE.svg)](https://trpc.io/)
+[![SQLite](https://img.shields.io/badge/SQLite-Autonomous-003B57.svg)](https://sqlite.org/)
 
 ![Панель управления Redroom](docs/screenshots/redroom-dashboard.webp)
 
@@ -70,7 +71,7 @@ Redroom предоставляет **панель управления в сти
 |---|---|
 | **Фронтенд** | React 19, TypeScript, Tailwind CSS 4, shadcn/ui, Three.js |
 | **Бэкенд** | Node.js, Express 4, tRPC 11 |
-| **База данных** | MySQL / TiDB (через Drizzle ORM) |
+| **База данных** | SQLite (`file:sqlite.db`) через Drizzle ORM |
 | **Сборка** | Vite 6, pnpm |
 | **Тестирование** | Vitest |
 | **Схема БД** | Drizzle Kit (миграции) |

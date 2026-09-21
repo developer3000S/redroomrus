@@ -1,5 +1,6 @@
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import CriticalEventToastNotifier from "@/components/CriticalEventToastNotifier";
 import NotFound from "@/pages/NotFound";
 import { Route, Switch } from "wouter";
 import ErrorBoundary from "./components/ErrorBoundary";
@@ -32,6 +33,8 @@ function Router() {
       <Route path={"/sigint/svm"} component={SurveillancePage} />
       <Route path={"/surveillance"} component={SurveillancePage} />
       <Route path={"/docs"} component={DocsPage} />
+      <Route path={"/admin"} component={AdminCMS} />
+      <Route path={"/cms"} component={AdminCMS} />
       <Route path={CMS_PATH} component={AdminCMS} />
       <Route path={REGISTER_PATH} component={AdminRegister} />
       <Route path={LOGIN_PATH} component={AccessGrantedLogin} />
@@ -47,6 +50,7 @@ function App() {
       <ThemeProvider defaultTheme="dark" switchable>
         <TooltipProvider>
           <Toaster />
+          <CriticalEventToastNotifier />
           <GlobalAuthOverlays />
           <Router />
         </TooltipProvider>

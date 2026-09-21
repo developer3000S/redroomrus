@@ -1,15 +1,27 @@
 import { defineConfig } from "drizzle-kit";
 
-const connectionString = process.env.DATABASE_URL;
-if (!connectionString) {
-  throw new Error("DATABASE_URL is required to run drizzle commands");
+function getSqliteUrl(url?: string): string {
+  if (!url) return "file:sqlite.db";
+  if (
+    url.startsWith("file:") ||
+    url.startsWith("libsql:") ||
+    url.startsWith("http:") ||
+    url.startsWith("https:") ||
+    url.startsWith("ws:") ||
+    url.startsWith("wss:")
+  ) {
+    return url;
+  }
+  return "file:sqlite.db";
 }
 
 export default defineConfig({
   schema: "./drizzle/schema.ts",
   out: "./drizzle",
-  dialect: "postgresql",
+  dialect: "sqlite",
   dbCredentials: {
-    url: connectionString,
+    url: getSqliteUrl(process.env.DATABASE_URL),
   },
 });
+
+

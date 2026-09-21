@@ -2,7 +2,7 @@
  * Satellite seeder — populates the `satellites` table from the TLE dataset.
  * Run with: node server/seed-satellites.mjs
  */
-import postgres from "postgres";
+import { createClient } from "@libsql/client";
 import { config } from "dotenv";
 import { fileURLToPath } from "url";
 import { dirname, join } from "path";
@@ -275,9 +275,24 @@ function parseTLE(tle1, tle2) {
   return { inclination, eccentricity, period: period ? Math.round(period * 10) / 10 : null, altKm, launchYear };
 }
 
+function getSqliteUrl(url) {
+  if (!url) return "file:sqlite.db";
+  if (
+    url.startsWith("file:") ||
+    url.startsWith("libsql:") ||
+    url.startsWith("http:") ||
+    url.startsWith("https:") ||
+    url.startsWith("ws:") ||
+    url.startsWith("wss:")
+  ) {
+    return url;
+  }
+  return "file:sqlite.db";
+}
+
 // ─── Main seeder ─────────────────────────────────────────────────────────────
 async function seed() {
-  const db = await createConnection(process.env.DATABASE_URL);
+  const db = createClient({ url: getSqliteUrl(process.env.DATABASE_URL) });
   console.log("Connected to database");
 
   // Build all satellite records
@@ -309,28 +324,28 @@ async function seed() {
 
   console.log(`Seeding ${records.length} satellites...`);
 
-  // Upsert each satellite (INSERT ... ON CONFLICT (noradId) DO UPDATE SET)
   let inserted = 0;
   let updated = 0;
+  const now = Date.now();
   for (const r of records) {
-    const [rows] = await db.execute("SELECT id FROM satellites WHERE noradId = ?", [r.noradId]);
-    if (rows.length > 0) {
-      await db.execute(
-        `UPDATE satellites SET name=?, tle1=?, tle2=?, category=?, country=?, launchDate=?, launchSite=?,
-         missionDescription=?, operator=?, altitude=?, inclination=?, period=?, eccentricity=?, lastUpdated=NOW()
+    const res = await db.execute({ sql: "SELECT id FROM satellites WHERE noradId = ?", args: [r.noradId] });
+    if (res.rows.length > 0) {
+      await db.execute({
+        sql: `UPDATE satellites SET name=?, tle1=?, tle2=?, category=?, country=?, launchDate=?, launchSite=?,
+         missionDescription=?, operator=?, altitude=?, inclination=?, period=?, eccentricity=?, lastUpdated=?
          WHERE noradId=?`,
-        [r.name, r.tle1, r.tle2, r.category, r.country, r.launchDate, r.launchSite,
-         r.missionDescription, r.operator, r.altitude, r.inclination, r.period, r.eccentricity, r.noradId]
-      );
+        args: [r.name, r.tle1, r.tle2, r.category, r.country, r.launchDate, r.launchSite,
+         r.missionDescription, r.operator, r.altitude, r.inclination, r.period, r.eccentricity, now, r.noradId]
+      });
       updated++;
     } else {
-      await db.execute(
-        `INSERT INTO satellites (noradId, name, tle1, tle2, category, country, launchDate, launchSite,
+      await db.execute({
+        sql: `INSERT INTO satellites (noradId, name, tle1, tle2, category, country, launchDate, launchSite,
          missionDescription, operator, altitude, inclination, period, eccentricity, decayed, lastUpdated, createdAt)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, false, NOW(), NOW())`,
-        [r.noradId, r.name, r.tle1, r.tle2, r.category, r.country, r.launchDate, r.launchSite,
-         r.missionDescription, r.operator, r.altitude, r.inclination, r.period, r.eccentricity]
-      );
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, false, ?, ?)`,
+        args: [r.noradId, r.name, r.tle1, r.tle2, r.category, r.country, r.launchDate, r.launchSite,
+         r.missionDescription, r.operator, r.altitude, r.inclination, r.period, r.eccentricity, now, now]
+      });
       inserted++;
     }
     process.stdout.write(`\r  Progress: ${inserted + updated}/${records.length} (${inserted} new, ${updated} updated)`);
@@ -339,17 +354,15 @@ async function seed() {
   console.log(`\nDone! ${inserted} inserted, ${updated} updated.`);
 
   // Verify
-  const [count] = await db.execute("SELECT COUNT(*) as cnt FROM satellites");
-  console.log(`Total satellites in DB: ${count[0].cnt}`);
+  const countRes = await db.execute("SELECT COUNT(*) as cnt FROM satellites");
+  console.log(`Total satellites in DB: ${countRes.rows[0].cnt}`);
 
   // Show sample
-  const [sample] = await db.execute("SELECT noradId, name, category, country, altitude, inclination FROM satellites LIMIT 5");
+  const sampleRes = await db.execute("SELECT noradId, name, category, country, altitude, inclination FROM satellites LIMIT 5");
   console.log("\nSample rows:");
-  for (const row of sample) {
+  for (const row of sampleRes.rows) {
     console.log(`  [${row.noradId}] ${row.name} | ${row.category} | ${row.country} | ${row.altitude}km | ${row.inclination}°`);
   }
-
-  await db.end();
 }
 
 seed().catch(err => { console.error("Seed failed:", err); process.exit(1); });
