@@ -4,7 +4,6 @@ import * as trpcExpress from "@trpc/server/adapters/express";
 import { appRouter } from "../routers";
 import { createTRPCContext } from "./trpc";
 import { registerAuthRoutes } from "../auth";
-import { createServer as createViteServer } from "vite";
 
 async function startServer() {
   const app = express();
@@ -27,6 +26,7 @@ async function startServer() {
 
   // Serve Vite in development, static files in production
   if (process.env.NODE_ENV !== "production") {
+    const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
       server: { middlewareMode: true, host: "0.0.0.0", port: PORT },
       appType: "spa",

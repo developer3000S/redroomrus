@@ -2,12 +2,13 @@
 FROM node:24-alpine AS builder
 
 # Install pnpm
-RUN npm install -g pnpm
+RUN npm install -g pnpm@10.15.1
 
 WORKDIR /app
 
-# Copy package.json and pnpm-lock.yaml
+# Copy package.json, pnpm-lock.yaml and patched dependencies
 COPY package.json pnpm-lock.yaml ./
+COPY patches ./patches
 
 # Install dependencies
 RUN pnpm install --frozen-lockfile
@@ -22,7 +23,7 @@ RUN pnpm build
 FROM node:24-alpine AS runner
 
 # Install pnpm for production dependencies
-RUN npm install -g pnpm
+RUN npm install -g pnpm@10.15.1
 
 WORKDIR /app
 
@@ -33,6 +34,7 @@ ENV NODE_ENV=production
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/package.json ./package.json
 COPY --from=builder /app/pnpm-lock.yaml ./pnpm-lock.yaml
+COPY patches ./patches
 
 # Install only production dependencies
 # Note: Since esbuild uses --packages=external, we need production node_modules
